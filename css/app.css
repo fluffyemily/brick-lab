@@ -91,7 +91,7 @@ button:disabled { opacity: .3; cursor: default; }
 .size.on { border-color: var(--accent); }
 .rotate .ico { font-size: 30px; line-height: 46px; height: 46px; transition: transform .2s; display: block; }
 .rotate .lbl { font-size: 14px; font-weight: 800; }
-.colors { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; justify-content: flex-end; }
+.colors { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 320px; justify-content: flex-end; }
 .swatch { width: 42px; height: 42px; border-radius: 50%; background: var(--c); box-shadow: inset 0 -5px 0 #0003, 0 2px 0 #0002; border: 3px solid #fff; }
 .swatch.on { outline: 4px solid var(--ink); outline-offset: 2px; transform: scale(1.08); }
 
@@ -101,4 +101,15 @@ button:disabled { opacity: .3; cursor: default; }
   .title { font-size: 20px; }
   .colors { justify-content: flex-start; }
   .swatch { width: 42px; height: 42px; }
+}
+
+@media (max-width: 640px) {
+  .topbar { gap: 6px; padding: 6px; }
+  .tb-btn span:not(.ic), .modes span:not(.ic), .title .pen { display: none; }
+  .tb-btn, .modes button { min-width: 48px; height: 52px; }
+  .title { font-size: 18px; }
+  .sizes { flex-wrap: wrap; }
+  .size, .rotate { width: 56px; }
+  .tool { width: 66px; }
+  .cam { grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px) 8px 46px; }
 }
