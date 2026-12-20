@@ -1,8 +1,9 @@
 import { listDesigns, getDesign, putDesign, newId } from './store.js';
 import { Studio } from './studio.js';
+import { Instructions } from './instructions.js';
 
 const app = document.getElementById('app');
-let studio = null;
+let studio = null; // whichever screen is open (studio or instructions)
 
 export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -16,6 +17,8 @@ async function route() {
   if (studio) { await studio.dispose(); studio = null; }
   const m = location.hash.match(/^#\/build\/(.+)$/);
   if (m) return openStudio(decodeURIComponent(m[1]));
+  const mk = location.hash.match(/^#\/make\/(.+)$/);
+  if (mk) return openMake(decodeURIComponent(mk[1]));
   return showHome();
 }
 
@@ -85,8 +88,21 @@ async function openStudio(id) {
   studio = new Studio(app, design, {
     onSave: putDesign,
     onHome: () => { location.hash = '#/'; },
+    onMake: () => { location.hash = '#/make/' + encodeURIComponent(id); },
   });
   window.__studio = studio; // handy for debugging
+}
+
+async function openMake(id) {
+  const design = await getDesign(id);
+  if (!design) { location.hash = '#/'; return; }
+  app.innerHTML = '';
+  studio = new Instructions(app, design, {
+    onSave: putDesign,
+    onHome: () => { location.hash = '#/'; },
+    onEdit: () => { location.hash = '#/build/' + encodeURIComponent(id); },
+  });
+  window.__studio = studio;
 }
 
 window.addEventListener('hashchange', route);

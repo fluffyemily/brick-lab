@@ -2,32 +2,23 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { COLORS, colorHex } from './palette.js';
 import { SHAPES, sizeLabel, shapeIcon, sizeIcon } from './shapes.js';
-import { makeGeometries, makeArch, PH } from './geometry.js';
+import { PH } from './geometry.js';
+import { BlockKit } from './render-blocks.js';
+import { key, footprint, cellsOf } from './blocks.js';
 
 const MAX_PLATES = 60;     // 20 bricks tall
-const GAP = 0.07;          // small seam so blocks look like separate bricks
-const VGAP = 0.06;
 const BASE_GREEN = '#4B9F4A';
 const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-const key = (x, y, z) => `${x},${y},${z}`;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// Footprint on the baseplate after rotation.
-export function footprint(b) {
-  return b.rot % 2 ? { W: b.d, D: b.w } : { W: b.w, D: b.d };
-}
-export function* cellsOf(b) {
-  const { W, D } = footprint(b);
-  for (let i = 0; i < W; i++) for (let j = 0; j < D; j++) for (let k = 0; k < b.h; k++)
-    yield [b.x + i, b.y + k, b.z + j];
-}
 
 export class Studio {
-  constructor(root, design, { onSave, onHome }) {
+  constructor(root, design, { onSave, onHome, onMake }) {
     this.root = root;
     this.design = design;
     this.onSave = onSave;
     this.onHome = onHome;
+    this.onMake = onMake;
     this.blocks = (design.blocks || []).map(b => ({ ...b }));
     this.nextId = this.blocks.reduce((m, b) => Math.max(m, b.id), 0) + 1;
     this.undoStack = [];
@@ -59,6 +50,7 @@ export class Studio {
             <button data-mode="remove"><span class="ic">✋</span><span>Remove</span></button>
             <button data-mode="paint"><span class="ic">🖌️</span><span>Paint</span></button>
           </div>
+          <button class="tb-btn go" data-act="make"><span class="ic">▶</span><span>Build it!</span></button>
           <div class="history">
             <button class="tb-btn" data-act="undo"><span class="ic">↩️</span><span>Undo</span></button>
             <button class="tb-btn" data-act="redo"><span class="ic">↪️</span><span>Redo</span></button>
@@ -111,6 +103,7 @@ export class Studio {
       else if (ds.act === 'redo') this.redo();
       else if (ds.act === 'rotate') { this.rot = (this.rot + 1) % 4; this.mode = 'build'; }
       else if (ds.act === 'rename') return this.rename();
+      else if (ds.act === 'make') return this.askMake();
       this.updateUi();
     };
     this.root.addEventListener('click', this.onClick);
@@ -181,6 +174,29 @@ export class Studio {
     ov.addEventListener('click', e => { if (e.target === ov) ov.remove(); });
   }
 
+  askMake() {
+    if (!this.blocks.length) return this.toast('Add some bricks first! 🧱');
+    if (this.floatingCount) return this.toast('Fix the floating bits first! 🪂');
+    const ov = document.createElement('div');
+    ov.className = 'modal';
+    ov.innerHTML = `
+      <div class="sheet">
+        <h2>How shall we build it?</h2>
+        <div class="plates">
+          <button class="plate-pick" data-how="auto"><span class="how-ic">🎲</span><b>You choose for me</b><small>Just show me how!</small></button>
+          <button class="plate-pick" data-how="tricks" disabled><span class="how-ic">🧠</span><b>I'll pick the tricks</b><small>Coming soon!</small></button>
+        </div>
+        <button class="link" data-how="cancel">Not yet</button>
+      </div>`;
+    document.body.appendChild(ov);
+    ov.addEventListener('click', async e => {
+      const how = e.target.closest('[data-how]')?.dataset.how;
+      if (e.target !== ov && !how) return;
+      ov.remove();
+      if (how === 'auto') this.onMake();
+    });
+  }
+
   // ---------------------------------------------------------------- 3D
   initThree() {
     const { w: W, d: D } = this.design;
@@ -216,9 +232,8 @@ export class Studio {
     sun.shadow.bias = -0.0005;
     this.scene.add(sun, sun.target);
 
-    this.geo = makeGeometries();
-    this.mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0 });
-    this.glassMat = new THREE.MeshStandardMaterial({ color: 0xbfe6f7, roughness: 0.05, transparent: true, opacity: 0.45, depthWrite: false });
+    this.kit = new BlockKit();
+    this.geo = this.kit.geo;
 
     // Baseplate
     const base = new THREE.Mesh(new THREE.BoxGeometry(W, 0.2, D), new THREE.MeshStandardMaterial({ color: BASE_GREEN, roughness: 0.5 }));
@@ -482,65 +497,11 @@ export class Studio {
     this.occ = new Map();
     for (const b of this.blocks) for (const c of cellsOf(b)) this.occ.set(key(...c), b.id);
 
-    // Collect instances per kind of mesh.
-    const kinds = {};
-    const add = (kind, item) => (kinds[kind] ||= []).push(item);
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const mat = (pos, sx, sy, sz) => new THREE.Matrix4().compose(pos, q, new THREE.Vector3(sx, sy, sz));
-    for (const b of this.blocks) {
-      const { W, D } = footprint(b);
-      const hU = b.h * PH;
-      const pos = new THREE.Vector3(b.x + W / 2, b.y * PH + hU / 2, b.z + D / 2);
-      q.setFromAxisAngle(up, (b.rot * Math.PI) / 2);
-      const col = colorHex(b.color);
-      switch (b.shape) {
-        case 'brick': case 'plate': case 'tile': case 'floor':
-          add('box', { m: mat(pos, b.w - GAP, hU - VGAP, b.d - GAP), c: col, id: b.id }); break;
-        case 'slope':
-          add('wedge', { m: mat(pos, b.w - GAP, hU - VGAP, b.d - GAP), c: col, id: b.id }); break;
-        case 'arch':
-          add(`arch:${b.w}:${b.h}`, { m: mat(pos, (b.w - GAP) / b.w, (hU - VGAP) / hU, 1 - GAP), c: col, id: b.id }); break;
-        case 'round':
-          add('cyl', { m: mat(pos, 0.92, hU - VGAP, 0.92), c: col, id: b.id }); break;
-        case 'wheel':
-          add('tyre', { m: mat(pos, 1, 1, 1), c: '#1B2A34', id: b.id });
-          add('hub', { m: mat(pos, 1, 1, 1), c: col, id: b.id }); break;
-        case 'window':
-          add('frame', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
-          add('glass', { m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
-        case 'door':
-          add('doorFrame', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
-          add('doorPanel', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
-          add('doorKnob', { m: mat(pos, 1, 1, 1), c: '#F2CD37', id: b.id });
-          add('doorGlass', { m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
-      }
-      if (SHAPES[b.shape].studs) {
-        const top = (b.y + b.h) * PH + 0.09;
-        for (let i = 0; i < W; i++) for (let j = 0; j < D; j++) {
-          if (this.occ.has(key(b.x + i, b.y + b.h, b.z + j))) continue; // covered, no need to draw
-          add('stud', { m: new THREE.Matrix4().makeTranslation(b.x + i + 0.5, top, b.z + j + 0.5), c: col });
-        }
-      }
-    }
-
     // Replace the old meshes.
     for (const o of [...this.blockGroup.children]) { this.blockGroup.remove(o); o.dispose?.(); }
-    this.pickables = [];
-    const color = new THREE.Color();
-    for (const [kind, items] of Object.entries(kinds)) {
-      const isGlass = kind === 'glass' || kind === 'doorGlass';
-      const mesh = new THREE.InstancedMesh(this.geom(kind), isGlass ? this.glassMat : this.mat, items.length);
-      items.forEach((it, i) => {
-        mesh.setMatrixAt(i, it.m);
-        if (!isGlass) mesh.setColorAt(i, color.set(it.c));
-      });
-      mesh.castShadow = !isGlass;
-      mesh.receiveShadow = true;
-      mesh.userData.ids = items.map(it => it.id);
-      this.blockGroup.add(mesh);
-      if (kind !== 'stud') this.pickables.push(mesh);
-    }
+    const { meshes, pickables } = this.kit.build(this.blocks, (x, y, z) => this.occ.has(key(x, y, z)));
+    meshes.forEach(m => this.blockGroup.add(m));
+    this.pickables = pickables;
 
     // Floating bits get a see-through red glow.
     const floating = this.computeFloating();
@@ -559,14 +520,6 @@ export class Studio {
     this.dirty = true;
     if (save) this.scheduleSave();
     if (quiet) this.updateUi();
-  }
-
-  geom(kind) {
-    if (!this.geo[kind] && kind.startsWith('arch:')) {
-      const [, w, h] = kind.split(':');
-      this.geo[kind] = makeArch(+w, +h * PH);
-    }
-    return this.geo[kind];
   }
 
   // ---------------------------------------------------------------- saving

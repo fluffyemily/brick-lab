@@ -7,7 +7,7 @@ export function makeGeometries() {
   const box = new THREE.BoxGeometry(1, 1, 1);
 
   // Slope: high at the back (-z), low at the front (+z), with a small ledge on top and a lip at the front.
-  const profile = [[-0.5, -0.5], [0.5, -0.5], [0.5, -0.32], [-0.22, 0.5], [-0.5, 0.5]]; // [z, y]
+  const profile = [[-0.5, -0.5], [0.5, -0.5], [0.5, -0.36], [0, 0.5], [-0.5, 0.5]]; // [z, y]
   const shape = new THREE.Shape();
   profile.forEach(([z, y], i) => (i ? shape.lineTo(-z, y) : shape.moveTo(-z, y)));
   const wedge = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });

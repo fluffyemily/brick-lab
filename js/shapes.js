@@ -8,7 +8,7 @@ export const SHAPES = {
   plate:  { label: 'Plate',  h: 1, sizes: SMALL, def: 4, studs: true },
   tile:   { label: 'Tile',   h: 1, sizes: SMALL, def: 1, studs: false },
   floor:  { label: 'Floor',  h: 1, sizes: [[4, 4], [6, 4], [8, 6], [8, 8], [16, 8], [16, 16]], def: 3, studs: true },
-  slope:  { label: 'Slope',  h: 3, sizes: [[1, 1], [2, 1]], def: 1, studs: false, rotates: true },
+  slope:  { label: 'Slope',  h: 3, sizes: [[1, 2], [2, 2]], def: 0, studs: 'back', rotates: true },
   arch:   { label: 'Arch',   h: 3, sizes: [[4, 1, 3], [6, 1, 6]], def: 0, studs: true },
   round:  { label: 'Round',  h: 3, sizes: [[1, 1]], def: 0, studs: true },
   wheel:  { label: 'Wheel',  h: 5, sizes: [[1, 2]], def: 0, studs: false, rotates: true },
