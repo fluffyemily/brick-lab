@@ -2,9 +2,10 @@
 // Pure JavaScript (no 3D), so it can run in a background worker.
 import { cellsOf, studCells, footprint, key } from './blocks.js';
 import { BRICK_SIZES, PLATE_SIZES, TILE_SIZES, partType } from './parts.js';
+import { isDarkGlass } from './shapes.js';
 
 // Shapes that are already a real part: they're kept exactly as designed.
-const KEEP = new Set(['slope', 'arch', 'round', 'wheel', 'window', 'door', 'floor']);
+const KEEP = new Set(['slope', 'arch', 'round', 'wheel', 'window', 'door', 'floor', 'windscreen']);
 const MAX_STEP = 4;   // parts per step
 
 function rngFrom(seed) {
@@ -34,7 +35,12 @@ export function makePlan(blocks) {
   const vox = new Map();
   const kept = [];
   for (const b of blocks) {
-    if (KEEP.has(b.shape)) { kept.push({ ...b }); continue; }
+    if (KEEP.has(b.shape)) {
+      const k = { ...b };
+      if (k.shape === 'windscreen') k.color = isDarkGlass(k.color) ? 'tblack' : 'tclear';
+      kept.push(k);
+      continue;
+    }
     for (const [x, y, z] of cellsOf(b)) vox.set(key(x, y, z), { x, y, z, color: b.color, tile: b.shape === 'tile' });
   }
   const keptOcc = new Set();
@@ -186,6 +192,20 @@ function evaluate(parts) {
     main = groups.sort((a, b) => b.length - a.length)[0] || [];
   }
   const inMain = new Set(main);
+  // A group that doesn't touch anything else (like a car parked next to a house) is its own model, not loose.
+  // Loose means: pressed up against another part of the build without studs holding it on.
+  const groupOf = new Map();
+  groups.forEach((g, i) => g.forEach(id => groupOf.set(id, i)));
+  const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const touchesOthers = g => {
+    const gi = groupOf.get(g[0]);
+    for (const id of g) for (const [x, y, z] of cellsOf(parts[id])) for (const [dx, dy, dz] of N6) {
+      const o = owner.get(key(x + dx, y + dy, z + dz));
+      if (o !== undefined && parts[o].shape !== 'wheel' && groupOf.get(o) !== gi) return true;
+    }
+    return false;
+  };
+  for (const g of groups) if (!inMain.has(g[0]) && !touchesOthers(g)) g.forEach(id => inMain.add(id));
   const looseIds = parts.filter(p => p.shape !== 'wheel' && !inMain.has(p.id)).map(p => p.id);
   return { useBase, adj, looseIds };
 }

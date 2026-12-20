@@ -7,7 +7,7 @@ import { footprint } from './blocks.js';
 import { partName, partNumber, COLOR_NAMES } from './parts.js';
 import { colorHex } from './palette.js';
 
-const ENGINE_VERSION = 'v2';
+const ENGINE_VERSION = 'v4';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function designSignature(blocks) {

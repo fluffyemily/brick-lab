@@ -20,6 +20,7 @@ const NUMBERS = {
   'window-1x2': '60592 + 60601',
   'door-1x4': '60596 + 60623',
   'wheel-1x2': '',
+  'windscreen-3x4': '2437', 'windscreen-2x4': '3823', 'windscreen-2x6': '4176',
 };
 
 // type id for a part, from its shape and size
@@ -42,6 +43,7 @@ export function partName(type) {
     case 'window': return 'Window 1×2×2 + glass';
     case 'door': return 'Door frame 1×4×6 + door';
     case 'wheel': return 'Small wheel + tyre';
+    case 'windscreen': return a === 3 ? 'Windscreen 3×4×1⅓ (low)' : b === 6 ? 'Windscreen 2×6×2 (wide)' : 'Windscreen 2×4×2 (tall)';
   }
   return type;
 }
@@ -53,4 +55,5 @@ export const COLOR_NAMES = {
   red: 'Red', orange: 'Orange', yellow: 'Yellow', lime: 'Lime', green: 'Green', azure: 'Medium Azure',
   blue: 'Blue', darkblue: 'Dark Blue', purple: 'Magenta', pink: 'Bright Pink', tan: 'Tan', brown: 'Reddish Brown',
   white: 'White', lgray: 'Light Bluish Gray', dgray: 'Dark Bluish Gray', black: 'Black',
+  tclear: 'Trans-Clear', tblack: 'Trans-Black',
 };

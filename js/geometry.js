@@ -41,7 +41,39 @@ export function makeGeometries() {
   const doorKnob = new THREE.SphereGeometry(0.16, 12, 8).translate(0.95, panelY - 0.3, 0.33);
   const doorGlass = new THREE.BoxGeometry(1.7, 1.3, 0.24).translate(0, panelY + panelH / 2 - 1.2, 0.15);
 
-  return { box, wedge, cyl, stud, tyre, hub, frame, glass, doorFrame, doorPanel, doorKnob, doorGlass };
+  const T2 = 0.1;
+  // Low sloped windscreen: 4 wide, 3 deep, 4 plates tall, sloping up towards the back.
+  const lowH = 4 * PH;
+  const lowPanel = (() => {
+    const sh = new THREE.Shape();
+    const pts = [[1.5, -lowH / 2], [1.5, -lowH / 2 + 0.16], [-1.5 + 0.16, lowH / 2], [-1.5, lowH / 2], [-1.5, lowH / 2 - 0.2], [1.5 - 0.25, -lowH / 2]]; // [z, y]
+    pts.forEach(([z, y], i) => (i ? sh.lineTo(-z, y) : sh.moveTo(-z, y)));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: 3.96, bevelEnabled: false });
+    g.rotateY(Math.PI / 2); g.translate(-1.98, 0, 0);
+    return g;
+  })();
+  const lowSide = x => {
+    const sh = new THREE.Shape();
+    [[1.5, -lowH / 2], [-1.5, lowH / 2], [-1.5, -lowH / 2]].forEach(([z, y], i) => (i ? sh.lineTo(-z, y) : sh.moveTo(-z, y)));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: T2, bevelEnabled: false });
+    g.rotateY(Math.PI / 2); g.translate(x, 0, 0);
+    return g;
+  };
+  const wsLow = mergeGeometries([lowPanel, lowSide(-1.98), lowSide(1.98 - T2),
+    new THREE.BoxGeometry(3.96, 0.16, 1).translate(0, -lowH / 2 + 0.08, -1)].map(g => g.toNonIndexed()));
+  // Upright windscreens: glass at the front, short sides going back, a flange along the bottom.
+  const upright = w => {
+    const H = 6 * PH;
+    return mergeGeometries([
+      new THREE.BoxGeometry(w - 0.04, H - 0.02, T2).translate(0, 0, 1 - T2 / 2 - 0.02),
+      new THREE.BoxGeometry(T2, H - 0.02, 1.96).translate(-(w / 2 - T2 / 2 - 0.02), 0, 0),
+      new THREE.BoxGeometry(T2, H - 0.02, 1.96).translate(w / 2 - T2 / 2 - 0.02, 0, 0),
+      new THREE.BoxGeometry(w - 0.04, 0.16, 1.96).translate(0, -H / 2 + 0.08, 0),
+    ]);
+  };
+  const wsTall = upright(4), wsWide = upright(6);
+
+  return { box, wedge, cyl, stud, tyre, hub, frame, glass, doorFrame, doorPanel, doorKnob, doorGlass, wsLow, wsTall, wsWide };
 }
 
 // Arch: w studs wide (x), 1 deep (z), hU tall, with 1-stud legs and a curved opening.

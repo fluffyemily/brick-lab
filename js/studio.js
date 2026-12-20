@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { COLORS, colorHex } from './palette.js';
-import { SHAPES, sizeLabel, shapeIcon, sizeIcon } from './shapes.js';
+import { SHAPES, sizeLabel, shapeIcon, sizeIcon, windscreenIcon } from './shapes.js';
 import { PH } from './geometry.js';
 import { BlockKit } from './render-blocks.js';
 import { key, footprint, cellsOf } from './blocks.js';
@@ -94,7 +94,7 @@ export class Studio {
       if (!b || !this.root.contains(b)) return;
       const ds = b.dataset;
       if (ds.mode) this.mode = ds.mode;
-      else if (ds.shape) { this.shape = ds.shape; this.mode = 'build'; }
+      else if (ds.shape) { this.shape = ds.shape; this.mode = 'build'; if (SHAPES[ds.shape].hint) this.toast(SHAPES[ds.shape].hint); }
       else if (ds.size) { this.sizeByShape[this.shape] = +ds.size; this.mode = 'build'; }
       else if (ds.color) { this.color = ds.color; if (this.mode === 'remove') this.mode = 'build'; }
       else if (ds.cam) this.camMove(ds.cam);
@@ -133,10 +133,12 @@ export class Studio {
       b.classList.toggle('on', b.dataset.shape === this.shape);
       b.querySelector('.ico').innerHTML = shapeIcon(b.dataset.shape, c);
     });
-    const sizes = SHAPES[this.shape].sizes;
+    const shp = SHAPES[this.shape];
+    const sizes = shp.sizes;
     const cur = this.sizeIndex();
+    const icon = (z, i) => this.shape === 'windscreen' ? windscreenIcon(i, this.color) : sizeIcon(z, c);
     this.$('.size-list').innerHTML = sizes.length < 2 ? '' : sizes.map((z, i) =>
-      `<button class="size${i === cur ? ' on' : ''}" data-size="${i}"><span class="ico">${sizeIcon(z, c)}</span><span class="lbl">${sizeLabel(z)}</span></button>`).join('');
+      `<button class="size${i === cur ? ' on' : ''}" data-size="${i}"><span class="ico">${icon(z, i)}</span><span class="lbl">${shp.labels ? shp.labels[i] : sizeLabel(z)}</span></button>`).join('');
     const rotBtn = this.$('[data-act="rotate"]');
     rotBtn.disabled = !this.canRotate();
     rotBtn.querySelector('.ico').style.transform = `rotate(${this.rot * 90}deg)`;

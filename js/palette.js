@@ -18,5 +18,6 @@ export const COLORS = [
   { id: 'black', hex: '#1B2A34' },
 ];
 
-const byId = Object.fromEntries(COLORS.map(c => [c.id, c.hex]));
+// see-through colours used for windscreens (not offered as paint)
+const byId = { ...Object.fromEntries(COLORS.map(c => [c.id, c.hex])), tclear: '#d8f0ff', tblack: '#3a4148' };
 export const colorHex = id => byId[id] || '#C91A09';

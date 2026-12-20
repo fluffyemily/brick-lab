@@ -14,6 +14,8 @@ export const SHAPES = {
   wheel:  { label: 'Wheel',  h: 5, sizes: [[1, 2]], def: 0, studs: false, rotates: true },
   window: { label: 'Window', h: 6, sizes: [[2, 1]], def: 0, studs: true, rotates: true },
   door:   { label: 'Door',   h: 18, sizes: [[4, 1]], def: 0, studs: true, rotates: true },
+  windscreen: { label: 'Screen', h: 4, sizes: [[4, 3, 4], [4, 2, 6], [6, 2, 6]], labels: ['Low', 'Tall', 'Wide'], def: 0, studs: false, rotates: true,
+    hint: 'Black = dark glass. Other colours = clear glass.' },
 };
 
 // ---------- icons (small isometric drawings, tinted with the chosen colour) ----------
@@ -86,6 +88,7 @@ export function shapeIcon(shape, c) {
         <rect x="19" y="10" width="22" height="46" fill="${c}"/><rect x="19" y="10" width="22" height="46" fill="#000" fill-opacity=".22"/>
         <rect x="22" y="14" width="16" height="12" rx="1" fill="#bfe6f7"/>
         <circle cx="36" cy="36" r="2.3" fill="#F2CD37" stroke="#0004"/>`);
+    case 'windscreen': return windscreenIcon(0, c);
     case 'wheel':
       return svg(`<circle cx="30" cy="30" r="21" fill="#1B2A34"/><circle cx="30" cy="30" r="16" fill="#2c3d48"/>
         <circle cx="30" cy="30" r="10" fill="${c}" stroke="#0005"/><circle cx="30" cy="30" r="3" fill="#0006"/>`);
@@ -105,4 +108,20 @@ export function sizeIcon([w, d], c) {
   for (let i = 0; i < a; i++) for (let j = 0; j < b; j++)
     s += `<circle cx="${x0 + cell * (i + 0.5)}" cy="${y0 + cell * (j + 0.5)}" r="${(cell * 0.31).toFixed(2)}" fill="${c}" stroke="#0004" stroke-width="${cell < 8 ? 0.4 : 1}"/>`;
   return svg(s);
+}
+
+// Windscreens are see-through: black paints them dark, anything else clear.
+export const isDarkGlass = c => ['black', 'dgray', 'darkblue', 'brown', 'tblack'].includes(c);
+
+export function windscreenIcon(variant, c) {
+  const glass = isDarkGlass(c) ? '#3a4148' : '#bfe6f7';
+  const edge = isDarkGlass(c) ? '#1b2a34' : '#5aa9cf';
+  if (variant === 0) // low and sloped
+    return svg(`<path d="M8 44 L22 18 H52 L52 26 L38 44 Z" fill="${glass}" fill-opacity=".85" stroke="${edge}" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M26 22 H46 L34 38" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="2.5" stroke-linecap="round"/>`);
+  const wide = variant === 2;
+  const x0 = wide ? 4 : 12, x1 = wide ? 56 : 48;
+  return svg(`<rect x="${x0}" y="12" width="${x1 - x0}" height="34" rx="3" fill="${glass}" fill-opacity=".85" stroke="${edge}" stroke-width="2"/>
+    <rect x="${x0}" y="44" width="${x1 - x0}" height="5" fill="${edge}" fill-opacity=".5"/>
+    <path d="M${x0 + 6} 18 l8 0 l-10 14" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="2.5" stroke-linecap="round"/>`);
 }

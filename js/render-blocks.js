@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { colorHex } from './palette.js';
 import { makeGeometries, makeArch, PH } from './geometry.js';
 import { footprint, studCells, key } from './blocks.js';
+import { isDarkGlass } from './shapes.js';
 
 const GAP = 0.07;   // small seam so blocks look like separate bricks
 const VGAP = 0.06;
@@ -12,6 +13,8 @@ export class BlockKit {
     this.geo = makeGeometries();
     this.mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0 });
     this.glassMat = new THREE.MeshStandardMaterial({ color: 0xbfe6f7, roughness: 0.05, transparent: true, opacity: 0.45, depthWrite: false });
+    this.clearScreenMat = new THREE.MeshStandardMaterial({ color: 0xcdeeff, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide });
+    this.darkScreenMat = new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide });
   }
 
   geom(kind) {
@@ -50,6 +53,10 @@ export class BlockKit {
         case 'window':
           add('frame', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
           add('glass', { m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
+        case 'windscreen': {
+          const v = b.d === 3 ? 'wsLow' : b.w === 6 || b.d === 6 ? 'wsWide' : 'wsTall';
+          add(`${v}:${isDarkGlass(b.color) ? 'dark' : 'clear'}`, { m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
+        }
         case 'door':
           add('doorFrame', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
           add('doorPanel', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
@@ -66,8 +73,11 @@ export class BlockKit {
     const meshes = [], pickables = [];
     const color = new THREE.Color();
     for (const [kind, items] of Object.entries(kinds)) {
-      const isGlass = kind === 'glass' || kind === 'doorGlass';
-      const mesh = new THREE.InstancedMesh(this.geom(kind), isGlass ? this.glassMat : this.mat, items.length);
+      const [gname, tint] = kind.split(':');
+      const isScreen = gname.startsWith('ws');
+      const isGlass = kind === 'glass' || kind === 'doorGlass' || isScreen;
+      const material = isScreen ? (tint === 'dark' ? this.darkScreenMat : this.clearScreenMat) : isGlass ? this.glassMat : this.mat;
+      const mesh = new THREE.InstancedMesh(this.geom(isScreen ? gname : kind), material, items.length);
       items.forEach((it, i) => {
         mesh.setMatrixAt(i, it.m);
         if (!isGlass) mesh.setColorAt(i, color.set(it.c));
