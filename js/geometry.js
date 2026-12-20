@@ -28,5 +28,39 @@ export function makeGeometries() {
   const frame = mergeGeometries([post(-(1 - T / 2 - 0.02)), post(1 - T / 2 - 0.02), bar(-(H / 2 - T / 2 - 0.01)), bar(H / 2 - T / 2 - 0.01)]);
   const glass = new THREE.BoxGeometry(1.56, H - 2 * T, 0.08);
 
-  return { box, wedge, cyl, stud, tyre, hub, frame, glass };
+  // Door: 4 wide (x), 1 deep (z), 18 plates (6 bricks) tall. Frame + door panel + knob + little window.
+  const DH = 18 * PH, P = 0.5, TOP = 0.5, SILL = 0.12;
+  const dPost = x => new THREE.BoxGeometry(P, DH - 0.02, 0.96).translate(x, 0, 0);
+  const doorFrame = mergeGeometries([
+    dPost(-(2 - P / 2 - 0.02)), dPost(2 - P / 2 - 0.02),
+    new THREE.BoxGeometry(3.96, TOP, 0.96).translate(0, DH / 2 - TOP / 2 - 0.01, 0),
+    new THREE.BoxGeometry(3.96, SILL, 0.96).translate(0, -DH / 2 + SILL / 2 + 0.01, 0),
+  ]);
+  const panelH = DH - TOP - SILL - 0.04, panelY = (-DH / 2 + SILL + DH / 2 - TOP) / 2;
+  const doorPanel = new THREE.BoxGeometry(3 - 0.06, panelH, 0.2).translate(0, panelY, 0.15);
+  const doorKnob = new THREE.SphereGeometry(0.16, 12, 8).translate(0.95, panelY - 0.3, 0.33);
+  const doorGlass = new THREE.BoxGeometry(1.7, 1.3, 0.24).translate(0, panelY + panelH / 2 - 1.2, 0.15);
+
+  return { box, wedge, cyl, stud, tyre, hub, frame, glass, doorFrame, doorPanel, doorKnob, doorGlass };
+}
+
+// Arch: w studs wide (x), 1 deep (z), hU tall, with 1-stud legs and a curved opening.
+export function makeArch(w, hU) {
+  const half = w / 2, a = half - 1, top = hU / 2, bot = -hU / 2;
+  const beam = Math.min(0.4, hU * 0.3);
+  const rise = Math.min(a, hU - beam);
+  const spring = top - beam - rise;
+  const s = new THREE.Shape();
+  s.moveTo(-half, bot);
+  s.lineTo(-half, top);
+  s.lineTo(half, top);
+  s.lineTo(half, bot);
+  s.lineTo(a, bot);
+  s.lineTo(a, spring);
+  s.absellipse(0, spring, a, rise, 0, Math.PI, false);
+  s.lineTo(-a, bot);
+  s.lineTo(-half, bot);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false, curveSegments: 20 });
+  g.translate(0, 0, -0.5);
+  return g;
 }

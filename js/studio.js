@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { COLORS, colorHex } from './palette.js';
-import { SHAPES, SIZES, sizeLabel, shapeIcon, sizeIcon } from './shapes.js';
-import { makeGeometries, PH } from './geometry.js';
+import { SHAPES, sizeLabel, shapeIcon, sizeIcon } from './shapes.js';
+import { makeGeometries, makeArch, PH } from './geometry.js';
 
 const MAX_PLATES = 60;     // 20 bricks tall
 const GAP = 0.07;          // small seam so blocks look like separate bricks
@@ -34,7 +34,7 @@ export class Studio {
     this.redoStack = [];
     this.mode = 'build';
     this.shape = 'brick';
-    this.sizeIdx = 4;
+    this.sizeByShape = {};
     this.rot = 0;
     this.color = 'red';
     this.pointers = new Map();
@@ -83,7 +83,7 @@ export class Studio {
         </div>
         <footer class="bottombar">
           <div class="sizes">
-            ${SIZES.map((s, i) => `<button class="size" data-size="${i}"><span class="ico"></span><span class="lbl">${sizeLabel(s)}</span></button>`).join('')}
+            <div class="size-list"></div>
             <button class="rotate" data-act="rotate"><span class="ico">🔄</span><span class="lbl">Turn</span></button>
           </div>
           <div class="colors">
@@ -103,7 +103,7 @@ export class Studio {
       const ds = b.dataset;
       if (ds.mode) this.mode = ds.mode;
       else if (ds.shape) { this.shape = ds.shape; this.mode = 'build'; }
-      else if (ds.size) { this.sizeIdx = +ds.size; this.mode = 'build'; }
+      else if (ds.size) { this.sizeByShape[this.shape] = +ds.size; this.mode = 'build'; }
       else if (ds.color) { this.color = ds.color; if (this.mode === 'remove') this.mode = 'build'; }
       else if (ds.cam) this.camMove(ds.cam);
       else if (ds.act === 'home') return this.onHome();
@@ -116,21 +116,19 @@ export class Studio {
     this.root.addEventListener('click', this.onClick);
   }
 
-  allowedSizes() {
+  sizeIndex() {
     const s = SHAPES[this.shape];
-    return s.fixed ? [] : s.sizes;
+    const i = this.sizeByShape[this.shape];
+    return i !== undefined && i < s.sizes.length ? i : s.def;
   }
-  currentWD() {
+  currentSize() {
     const s = SHAPES[this.shape];
-    if (s.fixed) return s.fixed;
-    const allowed = s.sizes;
-    const idx = allowed.includes(this.sizeIdx) ? this.sizeIdx : allowed[allowed.length - 1];
-    return SIZES[idx];
+    const [w, d, h] = s.sizes[this.sizeIndex()];
+    return { w, d, h: h ?? s.h };
   }
   canRotate() {
-    const s = SHAPES[this.shape];
-    const [w, d] = this.currentWD();
-    return s.rotates || w !== d;
+    const { w, d } = this.currentSize();
+    return SHAPES[this.shape].rotates || w !== d;
   }
 
   updateUi() {
@@ -142,14 +140,10 @@ export class Studio {
       b.classList.toggle('on', b.dataset.shape === this.shape);
       b.querySelector('.ico').innerHTML = shapeIcon(b.dataset.shape, c);
     });
-    const allowed = this.allowedSizes();
-    const [cw, cd] = this.currentWD();
-    this.$$('[data-size]').forEach(b => {
-      const i = +b.dataset.size;
-      b.disabled = !allowed.includes(i);
-      b.classList.toggle('on', allowed.includes(i) && SIZES[i][0] === cw && SIZES[i][1] === cd);
-      b.querySelector('.ico').innerHTML = sizeIcon(SIZES[i], c);
-    });
+    const sizes = SHAPES[this.shape].sizes;
+    const cur = this.sizeIndex();
+    this.$('.size-list').innerHTML = sizes.length < 2 ? '' : sizes.map((z, i) =>
+      `<button class="size${i === cur ? ' on' : ''}" data-size="${i}"><span class="ico">${sizeIcon(z, c)}</span><span class="lbl">${sizeLabel(z)}</span></button>`).join('');
     const rotBtn = this.$('[data-act="rotate"]');
     rotBtn.disabled = !this.canRotate();
     rotBtn.querySelector('.ico').style.transform = `rotate(${this.rot * 90}deg)`;
@@ -370,11 +364,9 @@ export class Studio {
   }
 
   placeAt(cx, where, cz, onBlock, sideInfo) {
-    const s = SHAPES[this.shape];
-    const [w, d] = this.currentWD();
-    const rot = this.canRotate() ? this.rot : 0;
-    const { W, D } = footprint({ w, d, rot });
-    const h = s.h;
+    const { w, d, h } = this.currentSize();
+    let rot = this.canRotate() ? this.rot : 0;
+    let { W, D } = footprint({ w, d, rot });
 
     let y;
     if (!onBlock) y = 0;
@@ -393,6 +385,20 @@ export class Studio {
       if (sideInfo?.axis !== 'z' && D === fp.D) z0 = onBlock.z;
     }
 
+    // A floor going on top of walls lines itself up with the walls underneath.
+    if (this.shape === 'floor' && onBlock && where === 'top') {
+      const bb = this.levelBounds(onBlock);
+      const bw = bb.x1 - bb.x0, bd = bb.z1 - bb.z0;
+      if (W !== D && D === bw && W === bd && !(W === bw && D === bd)) {
+        rot = (rot + 1) % 4;
+        ({ W, D } = footprint({ w, d, rot }));
+        x0 = cx - Math.floor((W - 1) / 2);
+        z0 = cz - Math.floor((D - 1) / 2);
+      }
+      if (W <= bw) x0 = Math.max(bb.x0, Math.min(bb.x1 - W, x0));
+      if (D <= bd) z0 = Math.max(bb.z0, Math.min(bb.z1 - D, z0));
+    }
+
     // Keep it on the baseplate.
     x0 = Math.max(0, Math.min(this.design.w - W, x0));
     z0 = Math.max(0, Math.min(this.design.d - D, z0));
@@ -406,6 +412,29 @@ export class Studio {
     }
     this.nextId++;
     this.change(() => { this.blocks.push(nb); });
+  }
+
+  // The outline of everything joined to `start` whose top is at the same height (e.g. the tops of a building's walls).
+  levelBounds(start) {
+    const top = start.y + start.h;
+    const tops = this.blocks.filter(b => b.y + b.h === top);
+    const rect = b => { const f = footprint(b); return { x0: b.x, z0: b.z, x1: b.x + f.W, z1: b.z + f.D }; };
+    const seen = new Set([start]);
+    const stack = [start];
+    const bb = rect(start);
+    while (stack.length) {
+      const r = rect(stack.pop());
+      for (const b of tops) {
+        if (seen.has(b)) continue;
+        const o = rect(b);
+        if (o.x0 <= r.x1 && o.x1 >= r.x0 && o.z0 <= r.z1 && o.z1 >= r.z0) {
+          seen.add(b); stack.push(b);
+          bb.x0 = Math.min(bb.x0, o.x0); bb.z0 = Math.min(bb.z0, o.z0);
+          bb.x1 = Math.max(bb.x1, o.x1); bb.z1 = Math.max(bb.z1, o.z1);
+        }
+      }
+    }
+    return bb;
   }
 
   // ---------------------------------------------------------------- changes & undo
@@ -454,7 +483,8 @@ export class Studio {
     for (const b of this.blocks) for (const c of cellsOf(b)) this.occ.set(key(...c), b.id);
 
     // Collect instances per kind of mesh.
-    const kinds = { box: [], wedge: [], cyl: [], tyre: [], hub: [], frame: [], glass: [], stud: [] };
+    const kinds = {};
+    const add = (kind, item) => (kinds[kind] ||= []).push(item);
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
     const mat = (pos, sx, sy, sz) => new THREE.Matrix4().compose(pos, q, new THREE.Vector3(sx, sy, sz));
@@ -465,24 +495,31 @@ export class Studio {
       q.setFromAxisAngle(up, (b.rot * Math.PI) / 2);
       const col = colorHex(b.color);
       switch (b.shape) {
-        case 'brick': case 'plate': case 'tile':
-          kinds.box.push({ m: mat(pos, b.w - GAP, hU - VGAP, b.d - GAP), c: col, id: b.id }); break;
+        case 'brick': case 'plate': case 'tile': case 'floor':
+          add('box', { m: mat(pos, b.w - GAP, hU - VGAP, b.d - GAP), c: col, id: b.id }); break;
         case 'slope':
-          kinds.wedge.push({ m: mat(pos, b.w - GAP, hU - VGAP, b.d - GAP), c: col, id: b.id }); break;
+          add('wedge', { m: mat(pos, b.w - GAP, hU - VGAP, b.d - GAP), c: col, id: b.id }); break;
+        case 'arch':
+          add(`arch:${b.w}:${b.h}`, { m: mat(pos, (b.w - GAP) / b.w, (hU - VGAP) / hU, 1 - GAP), c: col, id: b.id }); break;
         case 'round':
-          kinds.cyl.push({ m: mat(pos, 0.92, hU - VGAP, 0.92), c: col, id: b.id }); break;
+          add('cyl', { m: mat(pos, 0.92, hU - VGAP, 0.92), c: col, id: b.id }); break;
         case 'wheel':
-          kinds.tyre.push({ m: mat(pos, 1, 1, 1), c: '#1B2A34', id: b.id });
-          kinds.hub.push({ m: mat(pos, 1, 1, 1), c: col, id: b.id }); break;
+          add('tyre', { m: mat(pos, 1, 1, 1), c: '#1B2A34', id: b.id });
+          add('hub', { m: mat(pos, 1, 1, 1), c: col, id: b.id }); break;
         case 'window':
-          kinds.frame.push({ m: mat(pos, 1, 1, 1), c: col, id: b.id });
-          kinds.glass.push({ m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
+          add('frame', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
+          add('glass', { m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
+        case 'door':
+          add('doorFrame', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
+          add('doorPanel', { m: mat(pos, 1, 1, 1), c: col, id: b.id });
+          add('doorKnob', { m: mat(pos, 1, 1, 1), c: '#F2CD37', id: b.id });
+          add('doorGlass', { m: mat(pos, 1, 1, 1), c: null, id: b.id }); break;
       }
       if (SHAPES[b.shape].studs) {
         const top = (b.y + b.h) * PH + 0.09;
         for (let i = 0; i < W; i++) for (let j = 0; j < D; j++) {
           if (this.occ.has(key(b.x + i, b.y + b.h, b.z + j))) continue; // covered, no need to draw
-          kinds.stud.push({ m: new THREE.Matrix4().makeTranslation(b.x + i + 0.5, top, b.z + j + 0.5), c: col });
+          add('stud', { m: new THREE.Matrix4().makeTranslation(b.x + i + 0.5, top, b.z + j + 0.5), c: col });
         }
       }
     }
@@ -492,13 +529,13 @@ export class Studio {
     this.pickables = [];
     const color = new THREE.Color();
     for (const [kind, items] of Object.entries(kinds)) {
-      if (!items.length) continue;
-      const mesh = new THREE.InstancedMesh(this.geo[kind], kind === 'glass' ? this.glassMat : this.mat, items.length);
+      const isGlass = kind === 'glass' || kind === 'doorGlass';
+      const mesh = new THREE.InstancedMesh(this.geom(kind), isGlass ? this.glassMat : this.mat, items.length);
       items.forEach((it, i) => {
         mesh.setMatrixAt(i, it.m);
-        if (kind !== 'glass') mesh.setColorAt(i, color.set(it.c));
+        if (!isGlass) mesh.setColorAt(i, color.set(it.c));
       });
-      mesh.castShadow = kind !== 'glass';
+      mesh.castShadow = !isGlass;
       mesh.receiveShadow = true;
       mesh.userData.ids = items.map(it => it.id);
       this.blockGroup.add(mesh);
@@ -522,6 +559,14 @@ export class Studio {
     this.dirty = true;
     if (save) this.scheduleSave();
     if (quiet) this.updateUi();
+  }
+
+  geom(kind) {
+    if (!this.geo[kind] && kind.startsWith('arch:')) {
+      const [, w, h] = kind.split(':');
+      this.geo[kind] = makeArch(+w, +h * PH);
+    }
+    return this.geo[kind];
   }
 
   // ---------------------------------------------------------------- saving

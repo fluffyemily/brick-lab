@@ -1,15 +1,19 @@
-// The "drawing blocks" he designs with. Sizes are [w, d] in studs, h in plates (a brick is 3 plates).
-export const SIZES = [[1, 1], [2, 1], [4, 1], [2, 2], [4, 2]];
+// The "drawing blocks" he designs with. Each size is [w, d] in studs (optionally [w, d, h]),
+// h is in plates (a brick is 3 plates).
+const SMALL = [[1, 1], [2, 1], [4, 1], [2, 2], [4, 2]];
 export const sizeLabel = ([w, d]) => `${Math.min(w, d)}×${Math.max(w, d)}`;
 
 export const SHAPES = {
-  brick:  { label: 'Brick',  h: 3, sizes: [0, 1, 2, 3, 4], studs: true },
-  plate:  { label: 'Plate',  h: 1, sizes: [0, 1, 2, 3, 4], studs: true },
-  tile:   { label: 'Tile',   h: 1, sizes: [0, 1, 2, 3, 4], studs: false },
-  slope:  { label: 'Slope',  h: 3, sizes: [0, 1], studs: false, rotates: true },
-  round:  { label: 'Round',  h: 3, fixed: [1, 1], studs: true },
-  wheel:  { label: 'Wheel',  h: 5, fixed: [1, 2], studs: false, rotates: true },
-  window: { label: 'Window', h: 6, fixed: [2, 1], studs: true, rotates: true },
+  brick:  { label: 'Brick',  h: 3, sizes: SMALL, def: 4, studs: true },
+  plate:  { label: 'Plate',  h: 1, sizes: SMALL, def: 4, studs: true },
+  tile:   { label: 'Tile',   h: 1, sizes: SMALL, def: 1, studs: false },
+  floor:  { label: 'Floor',  h: 1, sizes: [[4, 4], [6, 4], [8, 6], [8, 8], [16, 8], [16, 16]], def: 3, studs: true },
+  slope:  { label: 'Slope',  h: 3, sizes: [[1, 1], [2, 1]], def: 1, studs: false, rotates: true },
+  arch:   { label: 'Arch',   h: 3, sizes: [[4, 1, 3], [6, 1, 6]], def: 0, studs: true },
+  round:  { label: 'Round',  h: 3, sizes: [[1, 1]], def: 0, studs: true },
+  wheel:  { label: 'Wheel',  h: 5, sizes: [[1, 2]], def: 0, studs: false, rotates: true },
+  window: { label: 'Window', h: 6, sizes: [[2, 1]], def: 0, studs: true, rotates: true },
+  door:   { label: 'Door',   h: 18, sizes: [[4, 1]], def: 0, studs: true, rotates: true },
 };
 
 // ---------- icons (small isometric drawings, tinted with the chosen colour) ----------
@@ -58,6 +62,30 @@ export function shapeIcon(shape, c) {
         <ellipse cx="30" cy="40" rx="11" ry="5" fill="${c}"/><ellipse cx="30" cy="40" rx="11" ry="5" fill="#000" fill-opacity=".15"/>
         <ellipse cx="30" cy="20" rx="11" ry="5" fill="${c}" stroke="#0005" stroke-width=".8"/>
         <rect x="25" y="15" width="10" height="5" fill="${c}"/><ellipse cx="30" cy="15" rx="5" ry="2.4" fill="${c}" stroke="#0005" stroke-width=".6"/>`);
+    case 'floor': {
+      // a big flat plate seen from above at an angle
+      let inner = '';
+      const q = (x, y, z) => [30 + (x - z) * 0.866 * 7, 30 + (x + z) * 0.5 * 7 - y * 7];
+      const pp = a => a.map(p => q(...p).map(n => n.toFixed(1)).join(',')).join(' ');
+      const w = 4, d = 4, h = 0.4, o = -2;
+      inner += `<polygon points="${pp([[o, h, o], [o + w, h, o], [o + w, h, o + d], [o, h, o + d]])}" fill="${c}" stroke="#0005" stroke-width=".8"/>`;
+      inner += `<polygon points="${pp([[o + w, 0, o], [o + w, h, o], [o + w, h, o + d], [o + w, 0, o + d]])}" fill="${c}"/><polygon points="${pp([[o + w, 0, o], [o + w, h, o], [o + w, h, o + d], [o + w, 0, o + d]])}" fill="#000" fill-opacity=".28"/>`;
+      inner += `<polygon points="${pp([[o, 0, o + d], [o + w, 0, o + d], [o + w, h, o + d], [o, h, o + d]])}" fill="${c}"/><polygon points="${pp([[o, 0, o + d], [o + w, 0, o + d], [o + w, h, o + d], [o, h, o + d]])}" fill="#000" fill-opacity=".12"/>`;
+      for (let i = 0; i < w; i++) for (let j = 0; j < d; j++) {
+        const [cx, cy] = q(o + i + 0.5, h, o + j + 0.5);
+        inner += `<ellipse cx="${cx}" cy="${cy - 1}" rx="2.4" ry="1.4" fill="${c}" stroke="#0004" stroke-width=".5"/>`;
+      }
+      return svg(inner);
+    }
+    case 'arch':
+      return svg(`<path d="M6 16 h48 v30 h-10 v-10 a14 12 0 0 0 -28 0 v10 h-10 z" fill="${c}" stroke="#0005" stroke-width=".8"/>
+        <path d="M6 16 h48 v5 h-48 z" fill="#fff" fill-opacity=".18"/>
+        ${[13, 25, 35, 47].map(x => `<rect x="${x - 4}" y="11" width="8" height="5" rx="1" fill="${c}" stroke="#0004" stroke-width=".6"/>`).join('')}`);
+    case 'door':
+      return svg(`<rect x="14" y="5" width="32" height="51" rx="2" fill="${c}" stroke="#0005"/>
+        <rect x="19" y="10" width="22" height="46" fill="${c}"/><rect x="19" y="10" width="22" height="46" fill="#000" fill-opacity=".22"/>
+        <rect x="22" y="14" width="16" height="12" rx="1" fill="#bfe6f7"/>
+        <circle cx="36" cy="36" r="2.3" fill="#F2CD37" stroke="#0004"/>`);
     case 'wheel':
       return svg(`<circle cx="30" cy="30" r="21" fill="#1B2A34"/><circle cx="30" cy="30" r="16" fill="#2c3d48"/>
         <circle cx="30" cy="30" r="10" fill="${c}" stroke="#0005"/><circle cx="30" cy="30" r="3" fill="#0006"/>`);
@@ -71,10 +99,10 @@ export function shapeIcon(shape, c) {
 
 export function sizeIcon([w, d], c) {
   const a = Math.max(w, d), b = Math.min(w, d);
-  const cell = 11, pw = a * cell, ph = b * cell;
+  const cell = Math.min(11, 50 / a), pw = a * cell, ph = b * cell;
   const x0 = 30 - pw / 2, y0 = 30 - ph / 2;
   let s = `<rect x="${x0}" y="${y0}" width="${pw}" height="${ph}" rx="2" fill="${c}" stroke="#0005"/>`;
   for (let i = 0; i < a; i++) for (let j = 0; j < b; j++)
-    s += `<circle cx="${x0 + cell * (i + 0.5)}" cy="${y0 + cell * (j + 0.5)}" r="3.4" fill="${c}" stroke="#0004"/>`;
+    s += `<circle cx="${x0 + cell * (i + 0.5)}" cy="${y0 + cell * (j + 0.5)}" r="${(cell * 0.31).toFixed(2)}" fill="${c}" stroke="#0004" stroke-width="${cell < 8 ? 0.4 : 1}"/>`;
   return svg(s);
 }

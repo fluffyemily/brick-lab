@@ -67,8 +67,9 @@ button:disabled { opacity: .3; cursor: default; }
 .mode-remove .viewport { box-shadow: inset 0 0 0 6px #ff6b6b; }
 .mode-paint .viewport { box-shadow: inset 0 0 0 6px #b678ff; }
 
-.shapes { position: absolute; left: 10px; top: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; padding: 2px; scrollbar-width: none; }
-.tool { width: 84px; flex: 0 0 auto; background: #fffe; border-radius: 14px; display: flex; flex-direction: column; align-items: center; padding: 4px 2px 5px; box-shadow: 0 3px 0 #0002; border: 3px solid transparent; }
+.shapes { position: absolute; left: 10px; top: 10px; max-height: calc(100% - 20px); display: grid; grid-template-columns: repeat(2, auto); align-content: start; gap: 6px; overflow-y: auto; padding: 2px; scrollbar-width: none; }
+.size-list { display: contents; }
+.tool { width: 80px; background: #fffe; border-radius: 14px; display: flex; flex-direction: column; align-items: center; padding: 4px 2px 5px; box-shadow: 0 3px 0 #0002; border: 3px solid transparent; }
 .tool .ico, .size .ico { width: 46px; height: 46px; display: block; }
 .tool .ico svg, .size .ico svg { width: 100%; height: 100%; }
 .tool .lbl, .size .lbl { font-size: 14px; font-weight: 800; }
