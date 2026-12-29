@@ -1,6 +1,7 @@
 import { listDesigns, getDesign, putDesign, newId } from './store.js';
 import { Studio } from './studio.js';
 import { Instructions } from './instructions.js';
+import { baseIcon } from './bases.js';
 
 const app = document.getElementById('app');
 let studio = null; // whichever screen is open (studio or instructions)
@@ -11,6 +12,7 @@ const BASEPLATES = [
   { id: 'small', label: 'Small', w: 16, d: 16, hint: 'Cars & bikes' },
   { id: 'medium', label: 'Medium', w: 24, d: 24, hint: 'Trucks & boats' },
   { id: 'big', label: 'Big', w: 32, d: 32, hint: 'Buildings & planes' },
+  { id: 'road', label: 'Road', w: 32, d: 32, hint: 'Race tracks & cities', kind: 'straight' },
 ];
 
 async function route() {
@@ -57,7 +59,7 @@ function pickBaseplate() {
       <div class="plates">
         ${BASEPLATES.map(p => `
           <button class="plate-pick" data-plate="${p.id}">
-            <span class="plate-pic" style="--s:${p.w}"></span>
+            ${p.kind ? `<span class="plate-pic road">${baseIcon(p.kind)}</span>` : `<span class="plate-pic" style="--s:${p.w}"></span>`}
             <b>${p.label}</b>
             <small>${p.hint}</small>
           </button>`).join('')}
@@ -73,6 +75,7 @@ function pickBaseplate() {
     const count = (await listDesigns()).length;
     const design = {
       id: newId(), name: `Build ${count + 1}`, w: p.w, d: p.d, blocks: [],
+      plates: [{ i: 0, j: 0, kind: p.kind || 'green', rot: 0 }],
       created: Date.now(), updated: Date.now(), thumb: null,
     };
     await putDesign(design);

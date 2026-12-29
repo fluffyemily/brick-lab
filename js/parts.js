@@ -19,9 +19,13 @@ const NUMBERS = {
   'arch-1x4': '3659', 'arch-1x6': '15254',
   'window-1x2': '60592 + 60601',
   'door-1x4': '60596 + 60623',
+  'base-16x16-green': '3867', 'base-32x32-green': '3811',
+  'base-32x32-straight': '44336', 'base-32x32-curve': '44342', 'base-32x32-tee': '44341', 'base-32x32-cross': '44343',
   'wheel-1x2': '',
   'windscreen-3x4': '2437', 'windscreen-2x4': '3823', 'windscreen-2x6': '4176',
 };
+
+const ROAD_NAMES = { straight: 'straight', curve: 'curve', tee: 'T-junction', cross: 'crossroads' };
 
 // type id for a part, from its shape and size
 export function partType(shape, w, d) {
@@ -30,10 +34,11 @@ export function partType(shape, w, d) {
 }
 
 export function partName(type) {
-  const [s, sz] = type.split('-');
+  const [s, sz, kind] = type.split('-');
   const [a, b] = sz.split('x').map(Number);
   const d = dims(a, b);
   switch (s) {
+    case 'base': return kind === 'green' ? `Baseplate ${d}` : `Road baseplate ${d}, ${ROAD_NAMES[kind]}`;
     case 'brick': return `Brick ${d}`;
     case 'plate': return `Plate ${d}`;
     case 'tile': return `Tile ${d}`;
@@ -56,4 +61,5 @@ export const COLOR_NAMES = {
   blue: 'Blue', darkblue: 'Dark Blue', purple: 'Magenta', pink: 'Bright Pink', tan: 'Tan', brown: 'Reddish Brown',
   white: 'White', lgray: 'Light Bluish Gray', dgray: 'Dark Bluish Gray', black: 'Black',
   tclear: 'Trans-Clear', tblack: 'Trans-Black',
+  bgreen: 'Green',
 };

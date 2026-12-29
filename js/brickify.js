@@ -3,6 +3,7 @@
 import { cellsOf, studCells, footprint, key } from './blocks.js';
 import { BRICK_SIZES, PLATE_SIZES, TILE_SIZES, partType } from './parts.js';
 import { isDarkGlass } from './shapes.js';
+import { baseParts } from './bases.js';
 
 // Shapes that are already a real part: they're kept exactly as designed.
 const KEEP = new Set(['slope', 'arch', 'round', 'wheel', 'window', 'door', 'floor', 'windscreen']);
@@ -30,7 +31,8 @@ const BRICKS = orient(BRICK_SIZES, 3);
 const PLATES = orient(PLATE_SIZES, 1);
 const TILES = orient(TILE_SIZES, 1);
 
-export function makePlan(blocks) {
+// `base` is { plates, unit } when there's more than the plain single baseplate; those plates become parts to lay down first.
+export function makePlan(blocks, base = null) {
   // 1. Split the design into kept parts and "voxels" (single stud × single plate cells) to re-lay.
   const vox = new Map();
   const kept = [];
@@ -56,13 +58,18 @@ export function makePlan(blocks) {
   let best = null;
   for (let a = 0; a < attempts; a++) {
     const parts = layout(vox, kept, rngFrom(1013 + a * 7919), a);
-    const ev = evaluate(parts);
+    const ev = evaluate(parts, base);
     const score = ev.looseIds.length * 1000 + parts.length;
     if (!best || score < best.score) best = { score, parts, ev };
   }
 
   // 3. Work out the build order.
   const steps = makeSteps(best.parts, best.ev);
+  if (base) {
+    const plates = baseParts(base.plates, base.unit).map((p, i) => ({ ...p, id: best.parts.length + i }));
+    steps.unshift(...plates.map(p => [p.id]));
+    best.parts.push(...plates);
+  }
   return {
     parts: best.parts,
     steps,
@@ -83,6 +90,8 @@ function layout(vox, kept, rng, attempt) {
   }
   const ys = [...layers.keys()].sort((a, b) => a - b);
 
+  // Later tries mix sizes up much more, which finds joints the tidy layouts miss.
+  const wild = attempt >= 4 ? 20 : attempt === 2 ? 14 : 1.5;
   const free = (x, y, z, color, tile) => {
     const v = vox.get(key(x, y, z));
     return v && v.color === color && v.tile === tile && !owner.has(key(x, y, z));
@@ -115,7 +124,7 @@ function layout(vox, kept, rng, attempt) {
           for (let ox = 0; ox < s.w; ox++) for (let oz = 0; oz < s.d; oz++) {
             const x0 = v.x - ox, z0 = v.z - oz;
             if (!fits(x0, y, z0, s, v.color, v.tile)) continue;
-            const sc = score(x0, y, z0, s, owner, parts, rng);
+            const sc = score(x0, y, z0, s, owner, parts, rng, wild);
             if (!bestPick || sc > bestPick.sc) bestPick = { sc, x0, z0, s };
           }
         }
@@ -131,7 +140,7 @@ function layout(vox, kept, rng, attempt) {
   return parts;
 }
 
-function score(x0, y, z0, s, owner, parts, rng) {
+function score(x0, y, z0, s, owner, parts, rng, wild) {
   const area = s.w * s.d;
   let sc = area * (s.h === 3 ? 3 : 1.2); // bigger parts, and bricks over stacks of plates
   const below = new Set(), above = new Set();
@@ -150,14 +159,14 @@ function score(x0, y, z0, s, owner, parts, rng) {
     const f = footprint(b);
     if (b.x === x0 && b.z === z0 && f.W === s.w && f.D === s.d) sc -= 3;
   }
-  return sc + rng() * 1.5;
+  return sc + rng() * wild;
 }
 
 // Which parts are held together by studs, and which aren't.
-function evaluate(parts) {
+function evaluate(parts, base) {
   const owner = new Map();
   for (const p of parts) for (const c of cellsOf(p)) owner.set(key(...c), p.id);
-  const useBase = parts.some(p => p.y === 0 && p.shape !== 'wheel');
+  const useBase = !!base || parts.some(p => p.y === 0 && p.shape !== 'wheel');
   const adj = new Map(parts.map(p => [p.id, new Set()]));
   const link = (a, b) => { adj.get(a).add(b); adj.get(b).add(a); };
   for (const p of parts) {
@@ -186,7 +195,7 @@ function evaluate(parts) {
   }
   let main = [];
   if (useBase) {
-    // with a baseplate, every group that touches it counts as held on
+    // with a baseplate, every group that stands on it counts as held on (on a smooth road it can't fall off either)
     main = groups.filter(g => g.some(id => parts[id].y === 0)).flat();
   } else {
     main = groups.sort((a, b) => b.length - a.length)[0] || [];
@@ -197,22 +206,60 @@ function evaluate(parts) {
   const groupOf = new Map();
   groups.forEach((g, i) => g.forEach(id => groupOf.set(id, i)));
   const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-  const touchesOthers = g => {
-    const gi = groupOf.get(g[0]);
-    for (const id of g) for (const [x, y, z] of cellsOf(parts[id])) for (const [dx, dy, dz] of N6) {
-      const o = owner.get(key(x + dx, y + dy, z + dz));
-      if (o !== undefined && parts[o].shape !== 'wheel' && groupOf.get(o) !== gi) return true;
-    }
-    return false;
-  };
-  for (const g of groups) if (!inMain.has(g[0]) && !touchesOthers(g)) g.forEach(id => inMain.add(id));
+  // Gather groups that press against each other. If none of them is held by the baseplate, the biggest is the model itself.
+  const met = new Set();
+  groups.forEach((_, start) => {
+    if (met.has(start)) return;
+    met.add(start);
+    const bunch = [start];
+    for (let i = 0; i < bunch.length; i++)
+      for (const id of groups[bunch[i]]) for (const [x, y, z] of cellsOf(parts[id])) for (const [dx, dy, dz] of N6) {
+        const o = owner.get(key(x + dx, y + dy, z + dz));
+        const g = o === undefined ? undefined : groupOf.get(o); // wheels have no group
+        if (g !== undefined && !met.has(g)) { met.add(g); bunch.push(g); }
+      }
+    if (bunch.some(g => inMain.has(groups[g][0]))) return;
+    const biggest = bunch.reduce((m, g) => (groups[g].length > groups[m].length ? g : m));
+    groups[biggest].forEach(id => inMain.add(id));
+  });
   const looseIds = parts.filter(p => p.shape !== 'wheel' && !inMain.has(p.id)).map(p => p.id);
   return { useBase, adj, looseIds };
 }
 
-function makeSteps(parts, ev) {
-  const body = parts.filter(p => p.shape !== 'wheel');
-  const wheels = parts.filter(p => p.shape === 'wheel');
+// Finish one model before starting the next: parts belong together if they're joined or close to each other.
+function clusters(parts, ev) {
+  const seen = new Set(), groups = [];
+  for (const p of parts) {
+    if (seen.has(p.id)) continue;
+    const g = { ids: [p.id], x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+    seen.add(p.id);
+    for (let i = 0; i < g.ids.length; i++) {
+      const q = parts[g.ids[i]], f = footprint(q);
+      g.x0 = Math.min(g.x0, q.x); g.x1 = Math.max(g.x1, q.x + f.W);
+      g.z0 = Math.min(g.z0, q.z); g.z1 = Math.max(g.z1, q.z + f.D);
+      for (const n of ev.adj.get(q.id)) if (!seen.has(n)) { seen.add(n); g.ids.push(n); }
+    }
+    groups.push(g);
+  }
+  const root = groups.map((_, i) => i);
+  const find = i => { while (root[i] !== i) i = root[i]; return i; };
+  const NEAR = 6;
+  groups.forEach((a, i) => {
+    for (let j = 0; j < i; j++) {
+      const b = groups[j];
+      if (a.x0 - b.x1 <= NEAR && b.x0 - a.x1 <= NEAR && a.z0 - b.z1 <= NEAR && b.z0 - a.z1 <= NEAR) root[find(i)] = find(j);
+    }
+  });
+  const out = new Map();
+  groups.forEach((g, i) => { const r = find(i); if (!out.has(r)) out.set(r, []); out.get(r).push(...g.ids.map(id => parts[id])); });
+  return [...out.values()].map(c => c.sort((a, b) => a.id - b.id));
+}
+
+const makeSteps = (parts, ev) => clusters(parts, ev).flatMap(c => stepsFor(c, parts, ev));
+
+function stepsFor(chunk, parts, ev) {
+  const body = chunk.filter(p => p.shape !== 'wheel');
+  const wheels = chunk.filter(p => p.shape === 'wheel');
   const placed = new Set();
   const steps = [];
   const centre = p => { const f = footprint(p); return [p.x + f.W / 2, p.z + f.D / 2]; };

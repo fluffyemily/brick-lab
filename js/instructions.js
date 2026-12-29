@@ -6,23 +6,25 @@ import { PH } from './geometry.js';
 import { footprint } from './blocks.js';
 import { partName, partNumber, COLOR_NAMES } from './parts.js';
 import { colorHex } from './palette.js';
+import { platesOf, isExtended } from './bases.js';
+import { makeBase } from './render-bases.js';
 
-const ENGINE_VERSION = 'v4';
+const ENGINE_VERSION = 'v5';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export function designSignature(blocks) {
-  const str = ENGINE_VERSION + JSON.stringify(blocks.map(({ id, ...rest }) => rest));
+export function designSignature(blocks, base = null, version = ENGINE_VERSION) {
+  const str = version + JSON.stringify(blocks.map(({ id, ...rest }) => rest)) + (base ? JSON.stringify(base) : '');
   let h = 5381;
   for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
-  return `${ENGINE_VERSION}:${(h >>> 0).toString(36)}:${blocks.length}`;
+  return `${version}:${(h >>> 0).toString(36)}:${blocks.length}`;
 }
 
-function planInBackground(blocks) {
+function planInBackground(blocks, base) {
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./brickify-worker.js', import.meta.url), { type: 'module' });
     w.onmessage = e => { w.terminate(); e.data.ok ? resolve(e.data.plan) : reject(new Error(e.data.error)); };
     w.onerror = e => { w.terminate(); reject(e); };
-    w.postMessage(blocks);
+    w.postMessage({ blocks, base });
   });
 }
 
@@ -46,7 +48,7 @@ class PartPictures {
     const k = `${part.type}:${part.color}:${part.shape}:${part.h}`;
     if (this.cache.has(k)) return this.cache.get(k);
     const b = { ...part, x: 0, y: 0, z: 0, rot: 0 };
-    const { meshes } = this.kit.build([b]);
+    const meshes = b.shape === 'base' ? [makeBase(b)] : this.kit.build([b]).meshes;
     this.group.clear();
     meshes.forEach(m => this.group.add(m));
     const box = new THREE.Box3().setFromObject(this.group);
@@ -57,7 +59,7 @@ class PartPictures {
     this.camera.lookAt(c);
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL('image/png');
-    meshes.forEach(m => m.dispose());
+    meshes.forEach(m => (m.userData.free || (() => m.dispose()))());
     this.cache.set(k, url);
     return url;
   }
@@ -136,7 +138,7 @@ export class Instructions {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 600);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.3, 3000);
     this.controls = new OrbitControls(this.camera, this.canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
@@ -209,12 +211,16 @@ export class Instructions {
   // ---------------------------------------------------------------- plan
   async start() {
     const blocks = this.design.blocks || [];
-    const sig = designSignature(blocks);
-    if (!this.design.plan || this.design.plan.sig !== sig) {
+    const plates = platesOf(this.design);
+    const base = isExtended(plates) ? { plates, unit: this.design.w } : null;
+    const sig = designSignature(blocks, base);
+    // Plans from before extra baseplates are still good, so nobody loses their place half way through a build.
+    const good = [sig, ...(base ? [] : [designSignature(blocks, null, 'v4')])];
+    if (!this.design.plan || !good.includes(this.design.plan.sig)) {
       this.showPanel(`<div class="working"><div class="spinner"></div><h2>Working out the bricks…</h2></div>`);
       try {
         const t0 = performance.now();
-        const plan = await planInBackground(blocks);
+        const plan = await planInBackground(blocks, base);
         // let the "working" screen show for a moment so it doesn't flash
         const wait = 700 - (performance.now() - t0);
         if (wait > 0) await new Promise(r => setTimeout(r, wait));
@@ -245,7 +251,9 @@ export class Instructions {
     this.center = box.getCenter(new THREE.Vector3());
     this.radius = Math.max(size.x, size.z, size.y * 1.2) * 1.25 + 7;
 
-    if (this.plan.useBase) {
+    if (parts.some(p => p.shape === 'base')) this.radius *= 1.3; // flat and wide, so stand further back
+    this.baseObjs = new Map(parts.filter(p => p.shape === 'base').map(p => [p.id, makeBase(p)]));
+    if (this.plan.useBase && !this.baseObjs.size) {
       const { w: W, d: D } = this.design;
       const base = new THREE.Mesh(new THREE.BoxGeometry(W, 0.2, D), new THREE.MeshStandardMaterial({ color: '#4B9F4A', roughness: 0.5 }));
       base.position.set(W / 2, -0.1, D / 2);
@@ -266,7 +274,7 @@ export class Instructions {
     const r = Math.max(size.x, size.z) * 0.9 + 4;
     this.sun.position.set(this.center.x + r * 0.8, this.center.y + 40, this.center.z + r * 0.6);
     this.sun.target.position.copy(this.center);
-    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 160 });
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 160 + r * 2 });
     this.sun.shadow.camera.updateProjectionMatrix();
 
     this.controls.minDistance = 3;
@@ -306,8 +314,10 @@ export class Instructions {
       for (const o of [...g.children]) { g.remove(o); o.dispose?.(); }
     }
     const covered = coverTest([...placed, ...fresh]);
-    this.kit.build(placed, covered).meshes.forEach(m => this.placedGroup.add(m));
-    this.kit.build(fresh, covered).meshes.forEach(m => this.newGroup.add(m));
+    for (const [list, group] of [[placed, this.placedGroup], [fresh, this.newGroup]]) {
+      this.kit.build(list.filter(p => p.shape !== 'base'), covered).meshes.forEach(m => group.add(m));
+      list.filter(p => p.shape === 'base').forEach(p => group.add(this.baseObjs.get(p.id)));
+    }
     for (const p of fresh) {
       const f = footprint(p);
       const g = new THREE.Mesh(this.kit.geo.box, this.glowMat);
@@ -389,7 +399,14 @@ export class Instructions {
     // Look a bit more from above when the new parts are low down inside the model.
     const target = this.center.clone();
     target.y = Math.min(this.center.y, (fresh[0].y + fresh[0].h) * PH);
-    this.flyTo(target, this.camTheta, 0.95, this.radius * 1.05);
+    // On a big layout, go in close to the new bricks instead of showing everything from far away.
+    let radius = this.radius * 1.05;
+    const CLOSE = 58;
+    if (radius > CLOSE && fresh[0].shape !== 'base') {
+      radius = CLOSE;
+      target.x = fc.x; target.z = fc.z;
+    }
+    this.flyTo(target, this.camTheta, 0.95, radius);
   }
 
   updateProgress() {

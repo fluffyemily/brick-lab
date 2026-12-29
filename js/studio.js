@@ -5,9 +5,10 @@ import { SHAPES, sizeLabel, shapeIcon, sizeIcon, windscreenIcon } from './shapes
 import { PH } from './geometry.js';
 import { BlockKit } from './render-blocks.js';
 import { key, footprint, cellsOf } from './blocks.js';
+import { BASE_KINDS, ROAD_UNIT, MAX_BASES, platesOf, isExtended, isRoad, boundsOf, emptySpots, bestTurn, studAt, baseParts, growPlates, baseIcon } from './bases.js';
+import { makeBase, makePad } from './render-bases.js';
 
 const MAX_PLATES = 60;     // 20 bricks tall
-const BASE_GREEN = '#4B9F4A';
 const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -20,6 +21,9 @@ export class Studio {
     this.onHome = onHome;
     this.onMake = onMake;
     this.blocks = (design.blocks || []).map(b => ({ ...b }));
+    this.plates = platesOf(design);
+    this.unit = design.w; // how many studs wide each baseplate is
+    this.baseTool = 'green';
     this.nextId = this.blocks.reduce((m, b) => Math.max(m, b.id), 0) + 1;
     this.undoStack = [];
     this.redoStack = [];
@@ -36,6 +40,7 @@ export class Studio {
     this.rebuild(false);
     this.updateUi();
     this.loop();
+    if (!this.blocks.length && this.plates.some(p => isRoad(p.kind))) { this.baseTool = 'straight'; this.setMode('bases'); this.updateUi(); }
   }
 
   // ---------------------------------------------------------------- DOM
@@ -49,6 +54,7 @@ export class Studio {
             <button data-mode="build"><span class="ic">🧱</span><span>Build</span></button>
             <button data-mode="remove"><span class="ic">✋</span><span>Remove</span></button>
             <button data-mode="paint"><span class="ic">🖌️</span><span>Paint</span></button>
+            <button data-mode="bases"><span class="ic">🛣️</span><span>Bases</span></button>
           </div>
           <button class="tb-btn go" data-act="make"><span class="ic">▶</span><span>Build it!</span></button>
           <div class="history">
@@ -62,6 +68,11 @@ export class Studio {
             ${Object.entries(SHAPES).map(([k, s]) => `
               <button class="tool" data-shape="${k}"><span class="ico"></span><span class="lbl">${s.label}</span></button>`).join('')}
           </aside>
+          <aside class="shapes bases">
+            ${Object.entries(BASE_KINDS).map(([k, b]) => `
+              <button class="tool" data-base="${k}"><span class="ico">${baseIcon(k)}</span><span class="lbl">${b.label}</span></button>`).join('')}
+            <button class="tool" data-base="remove"><span class="ico emoji">✋</span><span class="lbl">Remove</span></button>
+          </aside>
           <aside class="cam">
             <button data-cam="up" class="c-up" aria-label="Look from above">▲</button>
             <button data-cam="left" class="c-left" aria-label="Turn left">◀</button>
@@ -74,6 +85,7 @@ export class Studio {
           <div class="toast" role="status"></div>
         </div>
         <footer class="bottombar">
+          <div class="base-help"><span></span><button class="big-btn go" data-act="bases-done">Done 👍</button></div>
           <div class="sizes">
             <div class="size-list"></div>
             <button class="rotate" data-act="rotate"><span class="ico">🔄</span><span class="lbl">Turn</span></button>
@@ -90,11 +102,13 @@ export class Studio {
     this.viewport = this.$('.viewport');
 
     this.onClick = e => {
-      const b = e.target.closest('[data-act],[data-mode],[data-shape],[data-size],[data-color],[data-cam]');
+      const b = e.target.closest('[data-act],[data-mode],[data-shape],[data-size],[data-color],[data-cam],[data-base]');
       if (!b || !this.root.contains(b)) return;
       const ds = b.dataset;
-      if (ds.mode) this.mode = ds.mode;
-      else if (ds.shape) { this.shape = ds.shape; this.mode = 'build'; if (SHAPES[ds.shape].hint) this.toast(SHAPES[ds.shape].hint); }
+      if (ds.mode) this.setMode(ds.mode);
+      else if (ds.base) this.pickBase(ds.base);
+      else if (ds.act === 'bases-done') this.setMode('build');
+      else if (ds.shape) { this.shape = ds.shape; this.setMode('build'); if (SHAPES[ds.shape].hint) this.toast(SHAPES[ds.shape].hint); }
       else if (ds.size) { this.sizeByShape[this.shape] = +ds.size; this.mode = 'build'; }
       else if (ds.color) { this.color = ds.color; if (this.mode === 'remove') this.mode = 'build'; }
       else if (ds.cam) this.camMove(ds.cam);
@@ -133,6 +147,9 @@ export class Studio {
       b.classList.toggle('on', b.dataset.shape === this.shape);
       b.querySelector('.ico').innerHTML = shapeIcon(b.dataset.shape, c);
     });
+    this.$$('[data-base]').forEach(b => b.classList.toggle('on', b.dataset.base === this.baseTool));
+    this.$('.base-help span').textContent = this.baseTool === 'remove' ? 'Tap a baseplate to take it away.'
+      : isRoad(this.baseTool) ? 'Tap a ＋ to add a road. Tap a road to turn it.' : 'Tap a ＋ to add a baseplate.';
     const shp = SHAPES[this.shape];
     const sizes = shp.sizes;
     const cur = this.sizeIndex();
@@ -177,7 +194,7 @@ export class Studio {
   }
 
   askMake() {
-    if (!this.blocks.length) return this.toast('Add some bricks first! 🧱');
+    if (!this.blocks.length && !isExtended(this.plates)) return this.toast('Add some bricks first! 🧱');
     if (this.floatingCount) return this.toast('Fix the floating bits first! 🪂');
     const ov = document.createElement('div');
     ov.className = 'modal';
@@ -201,57 +218,43 @@ export class Studio {
 
   // ---------------------------------------------------------------- 3D
   initThree() {
-    const { w: W, d: D } = this.design;
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500);
-    this.homeTarget = new THREE.Vector3(W / 2, 1.5, D / 2);
-    this.homeSph = new THREE.Spherical(Math.max(W, D) * 1.45, Math.PI / 3.4, Math.PI / 4);
-    this.camera.position.copy(this.homeTarget).add(new THREE.Vector3().setFromSpherical(this.homeSph));
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.3, 3000);
 
     this.controls = new OrbitControls(this.camera, this.canvas);
-    this.controls.target.copy(this.homeTarget);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.minDistance = 4;
-    this.controls.maxDistance = Math.max(W, D) * 3;
     this.controls.maxPolarAngle = Math.PI * 0.49;
-    this.controls.update();
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.5));
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-    sun.position.set(W * 0.9, 40, D * 0.65);
-    sun.target.position.set(W / 2, 0, D / 2);
+    this.sun = sun;
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    const r = Math.max(W, D) * 0.85;
-    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 120 });
     sun.shadow.bias = -0.0005;
     this.scene.add(sun, sun.target);
 
     this.kit = new BlockKit();
     this.geo = this.kit.geo;
 
-    // Baseplate
-    const base = new THREE.Mesh(new THREE.BoxGeometry(W, 0.2, D), new THREE.MeshStandardMaterial({ color: BASE_GREEN, roughness: 0.5 }));
-    base.position.set(W / 2, -0.1, D / 2);
-    base.receiveShadow = true;
-    this.base = base;
-    const baseStuds = new THREE.InstancedMesh(this.geo.stud, new THREE.MeshStandardMaterial({ color: BASE_GREEN, roughness: 0.5 }), W * D);
-    const m = new THREE.Matrix4();
-    let n = 0;
-    for (let i = 0; i < W; i++) for (let j = 0; j < D; j++) baseStuds.setMatrixAt(n++, m.makeTranslation(i + 0.5, 0.09, j + 0.5));
-    baseStuds.receiveShadow = true;
-    this.scene.add(base, baseStuds);
+    this.baseGroup = new THREE.Group();
+    this.padGroup = new THREE.Group();
+    this.scene.add(this.baseGroup, this.padGroup);
 
     this.blockGroup = new THREE.Group();
     this.scene.add(this.blockGroup);
     this.raycaster = new THREE.Raycaster();
+    this.rebuildBases();
+    this.controls.target.copy(this.homeTarget);
+    this.camera.position.copy(this.homeTarget).add(new THREE.Vector3().setFromSpherical(this.homeSph));
+    this.controls.update();
 
     this.resizeObs = new ResizeObserver(() => this.resize());
     this.resizeObs.observe(this.viewport);
@@ -277,6 +280,136 @@ export class Studio {
     this.canvas.addEventListener('pointermove', this.onMove);
     this.canvas.addEventListener('pointerup', this.onUp);
     this.canvas.addEventListener('pointercancel', this.onCancel);
+  }
+
+  // ---------------------------------------------------------------- baseplates
+  rebuildBases() {
+    this.baseSig = JSON.stringify([this.unit, this.plates]);
+    for (const o of [...this.baseGroup.children]) { this.baseGroup.remove(o); o.userData.free(); }
+    const groups = baseParts(this.plates, this.unit).map(makeBase);
+    groups.forEach(g => this.baseGroup.add(g));
+    this.baseTops = groups.map(g => g.userData.top);
+    this.spots = new Set(this.plates.map(p => `${p.i},${p.j}`));
+
+    const b = this.bounds = boundsOf(this.plates, this.unit);
+    const W = b.x1 - b.x0, D = b.z1 - b.z0, big = Math.max(W, D);
+    this.homeTarget = new THREE.Vector3((b.x0 + b.x1) / 2, 1.5, (b.z0 + b.z1) / 2);
+    this.homeSph = new THREE.Spherical(big * 1.45, Math.PI / 3.4, Math.PI / 4);
+    this.controls.maxDistance = big * 3 + 60;
+    const r = big * 0.85, k = Math.max(1, r / 30);
+    this.sun.target.position.set(this.homeTarget.x, 0, this.homeTarget.z);
+    this.sun.position.set(this.homeTarget.x + 12.8 * k, 40 * k, this.homeTarget.z + 4.8 * k);
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 120 * k });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.rebuildPads();
+  }
+
+  rebuildPads() {
+    for (const o of [...this.padGroup.children]) { this.padGroup.remove(o); o.geometry.dispose(); }
+    if (this.mode === 'bases' && this.baseTool !== 'remove')
+      emptySpots(this.plates).forEach(s => this.padGroup.add(makePad(s, this.unit)));
+    this.dirty = true;
+  }
+
+  setMode(mode) {
+    const was = this.mode;
+    this.mode = mode;
+    if (mode === was) return;
+    this.rebuildPads();
+    if (mode === 'bases') this.showBases();
+    else if (was === 'bases') this.camMove('reset');
+  }
+
+  // Look down on all the baseplates, with room for the + squares round the edge.
+  showBases() {
+    const b = this.bounds;
+    const big = Math.max(b.x1 - b.x0, b.z1 - b.z0) + this.unit * 1.4;
+    this.flyTo({ r: big * 1.7 * Math.max(1, 0.95 / this.camera.aspect), phi: 0.6, theta: this.homeSph.theta, target: this.homeTarget.clone() });
+  }
+
+  pickBase(tool) {
+    this.baseTool = tool;
+    this.rebuildPads();
+    if (isRoad(tool) && tool !== 'remove' && this.unit < ROAD_UNIT) this.askGrow();
+  }
+
+  // Real road plates only come in the big size, so a smaller baseplate has to be swapped first.
+  askGrow() {
+    const ov = document.createElement('div');
+    ov.className = 'modal';
+    ov.innerHTML = `
+      <div class="sheet small">
+        <h2>Roads are big!</h2>
+        <p class="ask">Swap your baseplate for a big one?</p>
+        <div class="row"><button class="big-btn" data-x="yes">Yes, make it big 👍</button></div>
+        <button class="link" data-x="no">Not now</button>
+      </div>`;
+    document.body.appendChild(ov);
+    ov.addEventListener('click', e => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (e.target !== ov && !x) return;
+      ov.remove();
+      if (x === 'yes') {
+        this.change(() => {
+          const g = growPlates(this.plates, this.unit);
+          this.plates = g.plates;
+          this.unit = ROAD_UNIT;
+          this.blocks.forEach(b => { b.x += g.dx; b.z += g.dz; });
+        });
+        this.showBases();
+      } else { this.baseTool = 'green'; this.updateUi(); }
+    });
+  }
+
+  onBaseTap() {
+    const hit = this.raycaster.intersectObjects([...this.padGroup.children, ...this.baseTops], false)[0];
+    if (!hit) return;
+    const tool = this.baseTool;
+    if (isRoad(tool) && tool !== 'remove' && this.unit < ROAD_UNIT) return this.askGrow();
+    const spot = hit.object.userData.spot;
+    if (spot) {
+      this.change(() => this.plates.push({ ...spot, kind: tool, rot: bestTurn(this.plates, tool, spot.i, spot.j) }));
+      if (this.plates.length >= MAX_BASES) this.toast("That's all the baseplates! 🏙️");
+      return this.showBases();
+    }
+    const U = this.unit;
+    const i = Math.floor(hit.point.x / U), j = Math.floor(hit.point.z / U);
+    const plate = this.plates.find(p => p.i === i && p.j === j);
+    if (!plate) return;
+    if (tool === 'remove') {
+      if (this.plates.length === 1) return this.toast('You need one baseplate! 🙂');
+      const busy = this.blocks.some(b => {
+        const f = footprint(b);
+        return b.x < (i + 1) * U && b.x + f.W > i * U && b.z < (j + 1) * U && b.z + f.D > j * U;
+      });
+      if (busy) return this.toast('Take the bricks off it first! 🧱');
+      this.change(() => { this.plates = this.plates.filter(p => p !== plate); });
+      return this.showBases();
+    }
+    if (plate.kind !== tool) {
+      return this.change(() => {
+        plate.kind = tool;
+        plate.rot = bestTurn(this.plates.filter(p => p !== plate), tool, i, j);
+      });
+    }
+    if (tool === 'straight') this.change(() => { plate.rot = (plate.rot + 1) % 2; });
+    else if (tool === 'curve' || tool === 'tee') this.change(() => { plate.rot = (plate.rot + 1) % 4; });
+    else this.toast('Tap a ＋ to add one.');
+  }
+
+  // Slide a block the shortest way so it's fully on the baseplates. Null if it can't fit.
+  fitOnBases(x0, z0, W, D) {
+    const U = this.unit;
+    const ok = (x, z) => {
+      for (let i = 0; i < W; i++) for (let j = 0; j < D; j++)
+        if (!this.spots.has(`${Math.floor((x + i) / U)},${Math.floor((z + j) / U)}`)) return false;
+      return true;
+    };
+    if (ok(x0, z0)) return [x0, z0];
+    const clampTo = r => [Math.max(r.x0, Math.min(r.x1 - W, x0)), Math.max(r.z0, Math.min(r.z1 - D, z0))];
+    const options = [this.bounds, ...this.plates.map(p => boundsOf([p], U))].map(clampTo).filter(([x, z]) => ok(x, z));
+    const far = ([x, z]) => Math.abs(x - x0) + Math.abs(z - z0);
+    return options.sort((a, b) => far(a) - far(b))[0] || null;
   }
 
   resize() {
@@ -308,18 +441,31 @@ export class Studio {
     if (kind === 'right') to.theta -= Math.PI / 4;
     if (kind === 'up') to.phi -= 0.3;
     if (kind === 'down') to.phi += 0.3;
-    if (kind === 'in') to.r *= 0.75;
+    if (kind === 'in') {
+      to.r *= 0.75;
+      // On a big layout, zoom towards the last brick rather than the middle.
+      if (this.lastSpot && this.plates.length > 1) to.target.lerp(this.lastSpot, 0.6);
+    }
     if (kind === 'out') to.r /= 0.75;
     if (kind === 'reset') {
       to.r = this.homeSph.radius; to.phi = this.homeSph.phi; to.target = this.homeTarget.clone();
-      // turn the short way round to the home angle
-      let dt = this.homeSph.theta - sph.theta;
-      dt = Math.atan2(Math.sin(dt), Math.cos(dt));
-      to.theta = sph.theta + dt;
+      to.theta = this.homeSph.theta;
     }
     to.phi = THREE.MathUtils.clamp(to.phi, 0.08, this.controls.maxPolarAngle);
     to.r = THREE.MathUtils.clamp(to.r, this.controls.minDistance, this.controls.maxDistance);
-    this.anim = { t0: performance.now(), dur: 380, from: { r: sph.radius, phi: sph.phi, theta: sph.theta, target }, to };
+    this.flyTo(to);
+  }
+
+  flyTo(to) {
+    const target = this.controls.target.clone();
+    const sph = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(target));
+    let turn = to.theta - sph.theta;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    this.anim = {
+      t0: performance.now(), dur: 380,
+      from: { r: sph.radius, phi: sph.phi, theta: sph.theta, target },
+      to: { ...to, theta: sph.theta + turn },
+    };
   }
 
   stepAnim() {
@@ -340,10 +486,11 @@ export class Studio {
     const r = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hit = this.raycaster.intersectObjects([...this.pickables, this.base], false)[0];
+    if (this.mode === 'bases') return this.onBaseTap();
+    const hit = this.raycaster.intersectObjects([...this.pickables, ...this.baseTops], false)[0];
     if (!hit) return;
 
-    if (hit.object === this.base) {
+    if (this.baseTops.includes(hit.object)) {
       if (this.mode !== 'build') return;
       if (hit.point.y < -0.01) return; // tapped the side of the baseplate
       return this.placeAt(Math.floor(hit.point.x), 0, Math.floor(hit.point.z), null);
@@ -416,9 +563,10 @@ export class Studio {
       if (D <= bd) z0 = Math.max(bb.z0, Math.min(bb.z1 - D, z0));
     }
 
-    // Keep it on the baseplate.
-    x0 = Math.max(0, Math.min(this.design.w - W, x0));
-    z0 = Math.max(0, Math.min(this.design.d - D, z0));
+    // Keep it on the baseplates.
+    const spot = this.fitOnBases(x0, z0, W, D);
+    if (!spot) return this.toast("That won't fit there! Try another spot.");
+    [x0, z0] = spot;
 
     if (y < 0) return this.toast("Can't go under the baseplate! ⬇️");
     if (y + h > MAX_PLATES) return this.toast("That's as tall as it goes! 🏔️");
@@ -428,7 +576,15 @@ export class Studio {
       if (this.occ.has(key(x, yy, z))) return this.toast('No room there! Try another spot.');
     }
     this.nextId++;
+    this.lastSpot = new THREE.Vector3(x0 + W / 2, y * PH, z0 + D / 2);
     this.change(() => { this.blocks.push(nb); });
+    if (y === 0 && this.shape !== 'wheel' && !this.toldSmooth) {
+      const gripped = cellsOf({ ...nb, h: 1 });
+      if (![...gripped].some(([x, , z]) => studAt(this.plates, this.unit, x, z))) {
+        this.toldSmooth = true;
+        this.toast('Roads are smooth, so bricks just sit there. 🏎️');
+      }
+    }
   }
 
   // The outline of everything joined to `start` whose top is at the same height (e.g. the tops of a building's walls).
@@ -455,7 +611,8 @@ export class Studio {
   }
 
   // ---------------------------------------------------------------- changes & undo
-  snapshot() { return JSON.stringify(this.blocks); }
+  snapshot() { return JSON.stringify({ blocks: this.blocks, plates: this.plates, unit: this.unit }); }
+  restore(s) { ({ blocks: this.blocks, plates: this.plates, unit: this.unit } = JSON.parse(s)); }
 
   change(fn) {
     this.undoStack.push(this.snapshot());
@@ -468,13 +625,13 @@ export class Studio {
   undo() {
     if (!this.undoStack.length) return;
     this.redoStack.push(this.snapshot());
-    this.blocks = JSON.parse(this.undoStack.pop());
+    this.restore(this.undoStack.pop());
     this.rebuild(true, true);
   }
   redo() {
     if (!this.redoStack.length) return;
     this.undoStack.push(this.snapshot());
-    this.blocks = JSON.parse(this.redoStack.pop());
+    this.restore(this.redoStack.pop());
     this.rebuild(true, true);
   }
 
@@ -498,6 +655,8 @@ export class Studio {
     this.byId = new Map(this.blocks.map(b => [b.id, b]));
     this.occ = new Map();
     for (const b of this.blocks) for (const c of cellsOf(b)) this.occ.set(key(...c), b.id);
+
+    if (this.baseSig !== JSON.stringify([this.unit, this.plates])) this.rebuildBases();
 
     // Replace the old meshes.
     for (const o of [...this.blockGroup.children]) { this.blockGroup.remove(o); o.dispose?.(); }
@@ -531,7 +690,10 @@ export class Studio {
   }
 
   thumbnail() {
+    this.padGroup.visible = false;
     this.renderer.render(this.scene, this.camera);
+    this.padGroup.visible = true;
+    this.dirty = true;
     const src = this.renderer.domElement;
     const c = document.createElement('canvas');
     c.width = 400; c.height = 300;
@@ -549,8 +711,10 @@ export class Studio {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
     this.design.blocks = this.blocks.map(b => ({ ...b }));
+    this.design.plates = this.plates.map(p => ({ ...p }));
+    this.design.w = this.design.d = this.unit;
     this.design.updated = Date.now();
-    this.design.thumb = this.blocks.length ? this.thumbnail() : null;
+    this.design.thumb = this.blocks.length || isExtended(this.plates) ? this.thumbnail() : null;
     await this.onSave(this.design);
   }
 
